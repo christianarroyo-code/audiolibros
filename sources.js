@@ -1,5 +1,5 @@
-// Catálogos de obras libres: LibriVox (vía Internet Archive), Wikisource y Project Gutenberg.
-import { secs } from './text.js';
+// De dónde salen los libros libres.
+import { secs, toChapters } from './text.js';
 
 const getJSON = async (url, tries = 3) => {
   let r;
@@ -11,27 +11,58 @@ const getJSON = async (url, tries = 3) => {
   return getJSON(url, tries - 1);
 };
 const one = v => Array.isArray(v) ? v.join(', ') : (v || '');
-const words = q => q.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\b(AND|OR|NOT|TO)\b/g, ' ').trim().split(/\s+/).filter(Boolean);
-const LANGS = { spa: 'español', spanish: 'español', es: 'español', eng: 'inglés', english: 'inglés', en: 'inglés', fre: 'francés', french: 'francés', ger: 'alemán', german: 'alemán', ita: 'italiano', italian: 'italiano', por: 'portugués', portuguese: 'portugués' };
-const lang = l => LANGS[one(l).toLowerCase()] || one(l).toLowerCase();
-
-// LibriVox cataloga a los autores con su nombre original.
-const ALIAS = { julio: 'jules', alejandro: 'alexandre', carlos: 'charles', guillermo: 'william', león: 'leo', leon: 'leo', tolstói: 'tolstoy', tolstoi: 'tolstoy', fiódor: 'fyodor', fiodor: 'fyodor', dostoievski: 'dostoyevsky', homero: 'homer', platón: 'plato', platon: 'plato', aristóteles: 'aristotle', aristoteles: 'aristotle', juana: 'jane', antón: 'anton', chéjov: 'chekhov', chejov: 'chekhov' };
-
-export async function searchAudio(q, onlyEs) {
-  const w = words(q);
-  if (!w.length) return [];
-  const all = w.map(x => `(title:${x} OR creator:${x}${ALIAS[x.toLowerCase()] ? ` OR creator:${ALIAS[x.toLowerCase()]}` : ''})`).join(' AND ');
-  const query = `collection:librivoxaudio AND ${all}${onlyEs ? ' AND language:(spa OR Spanish OR es)' : ''}`;
-  const p = new URLSearchParams({ q: query, rows: '30', output: 'json' });
-  for (const f of ['identifier', 'title', 'creator', 'language', 'runtime']) p.append('fl[]', f);
-  p.append('sort[]', 'downloads desc');
-  const j = await getJSON('https://archive.org/advancedsearch.php?' + p);
-  return j.response.docs.map(d => ({
-    kind: 'audio', ref: d.identifier, title: one(d.title), author: one(d.creator), lang: lang(d.language),
-    dur: secs(one(d.runtime)), cover: `https://archive.org/services/img/${encodeURIComponent(d.identifier)}`,
-    url: `https://archive.org/details/${encodeURIComponent(d.identifier)}`,
-  }));
+// Catálogo propio: grabaciones con acento de España (LibriVox) y textos libres de Project Gutenberg.
+const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const STOP = new Set('de del la las el los un una y e o a en al por para con don su'.split(' '));
+const words = q => (q.match(/[\p{L}\p{N}]+/gu) || []);
+const ALIAS = { clarin: 'alas', teresa: 'avila', kempis: 'imitacion' };
+let cat;
+export async function catalog() {
+  cat ||= (async () => {
+    const r = await fetch(new URL('catalogo/index.json', import.meta.url));
+    if (!r.ok) throw new Error('No se pudo cargar el catálogo');
+    return (await r.json()).map(x => {
+      const w = words(norm(`${x.t} ${x.a}`));
+      return {
+        kind: x.k === 'a' ? 'audio' : 'texto', ref: x.id, title: x.t, author: x.a, reader: x.r, dur: x.d || x.n / 15,
+        tags: x.g || [], pop: x.p || 0, cover: x.k === 'a' ? `https://archive.org/services/img/${encodeURIComponent(x.id)}` : undefined,
+        url: x.k === 'a' ? `https://archive.org/details/${encodeURIComponent(x.id)}` : `https://www.gutenberg.org/ebooks/${x.id}`,
+        w: [...w, ...w.map(y => ALIAS[y]).filter(Boolean)],
+      };
+    });
+  })();
+  try { return await cat; } catch (e) { cat = null; throw e; }
+}
+// ¿a y b difieren en una sola letra (cambiada, de más, de menos o intercambiada)?
+function near(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  const x = a.slice(i), y = b.slice(i);
+  return x.slice(1) === y.slice(1) || x === y.slice(1) || x.slice(1) === y || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+export function find(list, q) {
+  let qs = words(norm(q));
+  const strong = qs.filter(x => !STOP.has(x));
+  if (strong.length) qs = strong;
+  if (!qs.length) return list;
+  const out = [];
+  for (const b of list) {
+    let score = 0, hit = 0;
+    for (const x of qs) {
+      const s = Math.max(...b.w.map(w => w === x ? 4 : w.startsWith(x) && x.length > 1 ? 3 : x.length > 4 && near(w, x) ? 2 : 0));
+      if (s) hit++;
+      score += s;
+    }
+    if (hit === qs.length || (qs.length > 2 && hit >= qs.length - 1)) out.push([score + (hit === qs.length ? 10 : 0), b]);
+  }
+  const best = out.some(x => x[0] >= 10);
+  return out.filter(x => !best || x[0] >= 10).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+}
+export async function loadText(r) {
+  const x = await fetch(new URL(`catalogo/textos/${r.ref}.txt`, import.meta.url), { cache: 'no-store' });
+  if (!x.ok) throw new Error('No se pudo descargar el libro');
+  return toChapters(await x.text());
 }
 
 export async function loadAudio(r) {
@@ -42,20 +73,21 @@ export async function loadAudio(r) {
   if (!set.length) throw new Error('Este libro no tiene archivos MP3');
   set.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
   return set.map((f, i) => ({
-    title: one(f.title).trim() || `Capítulo ${i + 1}`, dur: secs(f.length), size: +f.size || 0,
+    title: one(f.title).trim().replace(/^(chapter|section) 0*(\d+)/i, (_, k, n) => (/^c/i.test(k) ? 'Capítulo ' : 'Sección ') + n) || `Capítulo ${i + 1}`, dur: secs(f.length), size: +f.size || 0,
     url: `https://archive.org/download/${encodeURIComponent(r.ref)}/${f.name.split('/').map(encodeURIComponent).join('/')}`,
   }));
 }
 
 const WS = 'https://es.wikisource.org/w/api.php?origin=*&format=json&formatversion=2&';
+const LATIN = /argentin|mexican|m[eé]xico|chilen|peruan|colombian|venezolan|uruguay|paraguay|bolivian|ecuatorian|cuban|guatemal|puertorri|hondur|nicarag|salvador|costarric|dominican|paname[nñ]|latinoameric|hispanoameric/i;
 export async function searchWiki(q) {
-  const j = await getJSON(WS + new URLSearchParams({ action: 'query', list: 'search', srsearch: `intitle:"${words(q).join(' ')}"`, srnamespace: '0', srlimit: '30' }));
+  const j = await getJSON(WS + new URLSearchParams({ action: 'query', generator: 'search', gsrsearch: words(q).map(w => `intitle:${w}`).join(' '), gsrnamespace: '0', gsrlimit: '40', prop: 'categories', cllimit: 'max' }));
   const seen = new Set(), out = [];
-  for (const s of j.query?.search || []) {
+  for (const s of (j.query?.pages || []).sort((a, b) => a.index - b.index)) {
     const root = s.title.split('/')[0];
-    if (seen.has(root)) continue;
+    if (seen.has(root) || (s.categories || []).some(c => LATIN.test(c.title))) continue;
     seen.add(root);
-    out.push({ kind: 'wiki', ref: root, title: root, author: '', lang: 'español', url: 'https://es.wikisource.org/wiki/' + encodeURIComponent(root.replace(/ /g, '_')) });
+    out.push({ kind: 'wiki', ref: root, title: root, author: '', url: 'https://es.wikisource.org/wiki/' + encodeURIComponent(root.replace(/ /g, '_')) });
   }
   return out.slice(0, 12);
 }
@@ -105,11 +137,3 @@ export const cmpTitle = (a, b) => {
   }
   return 0;
 };
-
-export async function searchGutenberg(q, onlyEs) {
-  const j = await getJSON('https://gutendex.com/books?' + new URLSearchParams({ search: words(q).join(' '), copyright: 'false', ...(onlyEs ? { languages: 'es' } : {}) }));
-  return j.results.filter(b => b.media_type === 'Text').slice(0, 12).map(b => ({
-    kind: 'gutenberg', ref: String(b.id), title: b.title, author: b.authors.map(a => a.name.split(', ').reverse().join(' ')).join(', '),
-    lang: lang(b.languages[0]), url: `https://www.gutenberg.org/ebooks/${b.id}`, epub: `https://www.gutenberg.org/ebooks/${b.id}.epub3.images`,
-  }));
-}

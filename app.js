@@ -24,7 +24,9 @@ const PATHS = {
   play: 'M7 4.5v15l12.5-7.5z', pause: 'M6 4.5h4.2v15H6zM13.8 4.5H18v15h-4.2z',
   next: 'M5 5v14l9.5-7zM16 5h3v14h-3z', prev: 'M19 5v14L9.5 12zM5 5h3v14H5z',
   back: 'M12 5V1L6 6l6 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z', fwd: 'M12 5V1l6 5-6 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z',
-  mark: 'M6 3h12v18l-6-4.5L6 21z', close: 'M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z',
+  mark: 'M6 3h12v18l-6-4.5L6 21z', dots: 'M5 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm7 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', go: 'M8.5 4 7 5.5l6.5 6.5L7 18.5 8.5 20l8-8z',
+  find: 'M10.5 3a7.5 7.5 0 1 0 4.600 13.400l4.700 4.700 1.500-1.500-4.700-4.700A7.500 7.500 0 0 0 10.500 3zm0 2.200a5.300 5.300 0 1 1 0 10.600 5.300 5.300 0 0 1 0-10.600z',
+  close: 'M6.4 5 5 6.4 10.6 12 5 17.6 6.4 19l5.6-5.6 5.6 5.6 1.4-1.4-5.6-5.6L19 6.4 17.6 5 12 10.6z',
 };
 function icon(n, size = 24) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -45,12 +47,39 @@ function ask(title, body, yes) {
   });
 }
 
-const COLORS = [['#8f1d2c', '#ffd9c7'], ['#12474a', '#f6e27a'], ['#e0a526', '#3a1420'], ['#27375e', '#ffc9b8'], ['#d9573b', '#fff3e0'], ['#4a2338', '#f2b84b']];
+// Portadas dibujadas: el color y la composición dependen del título, así cada libro conserva la suya.
+const COLORS = [['#c8102e', '#ffe9d6'], ['#0f4c5c', '#ffd166'], ['#f2a541', '#2b1330'], ['#22305e', '#ffb8a3'], ['#e8e2d6', '#1d1d1f'], ['#1d1d1f', '#f7c948'], ['#4c62c0', '#ffd3b8'], ['#2f6f5e', '#f5e9c9'], ['#f4c6c0', '#7a1631'], ['#6b2d3c', '#f2d0a4']];
 function cover(b, cls = '') {
-  const n = [...(b.title || '')].reduce((a, c) => a * 31 + c.codePointAt(0) >>> 0, 7), [bg, ink] = COLORS[n % COLORS.length];
-  const base = h('span.cover' + (cls && '.' + cls), { style: `--c:${bg};--i:${ink};--a:${n % 4 * 45}deg`, 'aria-hidden': 'true' }, h('span.ct', null, b.title), h('span.ca', null, b.author || ''));
+  const n = [...(b.title + (b.author || ''))].reduce((a, c) => a * 31 + c.codePointAt(0) >>> 0, 7), [bg, ink] = COLORS[n % COLORS.length];
+  const audio = (b.kind || b.type) === 'audio';
+  const base = h('span.cover.v' + (n >> 5) % 5 + (audio ? '.sq' : '') + (cls && '.' + cls), { style: `--c:${bg};--i:${ink}`, 'aria-hidden': 'true' }, h('span.art'), h('span.ct', null, b.title), h('span.ca', null, b.author || ''));
   if (b.cover) base.append(h('img', { src: b.cover, alt: '', loading: 'lazy', onerror: e => e.target.remove() }));
   return base;
+}
+
+/* ---------- Piezas ---------- */
+const head = (title, right) => h('header.head', null, h('h1', null, title), right);
+const more = (title, sub, href) => h('div.sec', null, h('h2', null, href ? h('a', { href }, title, icon('go', 20)) : title), sub && h('p.sub', null, sub));
+const tile = r => h('button.tile', { onclick: () => sheet(r), 'aria-label': `${r.title}, de ${r.author}` }, cover(r));
+const rail = (list, two) => h('div.rail' + (two ? '.two' : ''), { tabIndex: 0, role: 'group', 'aria-label': 'Desliza para ver más' }, list.map(tile));
+const bookId = r => (r.kind === 'texto' ? 'gutenberg' : r.kind) + '_' + btoa(String.fromCharCode(...new TextEncoder().encode(r.ref))).replace(/\W/g, '').slice(0, 60);
+const TAGS = { cuentos: 'Cuentos y fábulas', misterio: 'Misterio y terror', aventuras: 'Aventuras', historia: 'Historia y viajes', teatro: 'Teatro', poesia: 'Poesía', ideas: 'Ideas y pensamiento' };
+
+// Ficha del libro, con el botón para añadirlo.
+function sheet(r) {
+  const d = h('dialog.sheet', { 'aria-label': r.title, onclose: () => d.remove(), onclick: e => { if (e.target === d) d.close(); } });
+  const btn = h('button.main', {
+    onclick: async () => {
+      btn.disabled = true; btn.textContent = 'Añadiendo…';
+      try { await addFree(r, (i, n) => { btn.textContent = `Capítulo ${i} de ${n}`; }); d.close(); }
+      catch (e) { toast('No se pudo añadir: ' + e.message); btn.disabled = false; btn.textContent = 'Añadir y escuchar'; }
+    },
+  }, 'Añadir y escuchar');
+  db.get('books', bookId(r)).then(b => { if (b) btn.textContent = 'Abrir'; }, () => {});
+  d.append(h('button.ic.x', { 'aria-label': 'Cerrar', onclick: () => d.close() }, icon('close')), cover(r), h('h2', null, r.title), h('p', null, r.author),
+    h('p.sub', null, [r.kind === 'audio' ? `Narrado por ${r.reader}` : 'Lo lee tu dispositivo con voz de España', r.dur && human(r.dur)].filter(Boolean).join(' · ')), btn,
+    h('a.sub', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, r.kind === 'audio' ? 'Ver en LibriVox / Archive.org' : r.kind === 'wiki' ? 'Ver en Wikisource' : 'Ver en Project Gutenberg'));
+  document.body.append(d); d.showModal();
 }
 
 /* ---------- Biblioteca ---------- */
@@ -64,90 +93,124 @@ function progress(b, st) {
 }
 const length = b => b.type === 'audio' ? b.chapters.reduce((a, c) => a + (c.dur || 0), 0) : b.chapters.reduce((a, c) => a + c.text.length, 0) / 15;
 
-const SUGG = ['Don Quijote', 'Bécquer', 'Pérez Galdós', 'Edgar Allan Poe', 'Julio Verne', 'Emilia Pardo Bazán'];
-async function vLibrary() {
+const byPop = (a, b) => b.pop - a.pop;
+const spread = l => { const n = {}; return l.filter(x => (n[x.author] = (n[x.author] || 0) + 1) <= 2); }; // no más de dos por autor
+const pickText = all => ['La Regenta', 'Marianela', 'Los pazos de Ulloa', 'Pepita Jiménez', 'Niebla', 'La isla del tesoro', 'Fuente Ovejuna', 'Peñas arriba', 'La Barraca', 'El prisionero de Zenda', 'Don Quijote', 'Tristana', 'La letra escarlata', 'Sonata de', 'Doña Perfecta', 'El sí de las niñas', 'Pequeñeces', 'La Tía Tula', 'Zadig', 'Arroz y tartana', 'La hermana San Sulpicio', 'El Capitán Veneno']
+  .map(t => all.find(b => b.kind === 'texto' && b.title.toLowerCase().startsWith(t.toLowerCase()))).filter(Boolean);
+async function mine() {
   const [books, states] = await Promise.all([db.all('books'), db.all('state')]);
   const st = Object.fromEntries(states.map(s => [s.id, s]));
-  books.sort((a, b) => (st[b.id]?.at || b.added) - (st[a.id]?.at || a.added));
-  const hero = h('section.hero', null, h('div.wrap', null,
-    h('h1', null, books.length ? 'Tu estantería' : '¿Qué libro quieres escuchar?'),
-    !books.length && h('p', null, 'Busca una versión gratuita y legal. Si no la hay y tienes el libro, fotografía sus páginas y te lo leo en voz alta.'),
-    searchForm(''),
-    !books.length && h('div.chips', null, SUGG.map(s => h('a', { href: '#buscar', onclick: () => { lastQ = s; } }, s)))));
-  if (!books.length) return [hero, h('section.wrap.ways', null,
-    h('div', null, h('h2', null, 'Si es libre'), h('p', null, 'Audiolibros de LibriVox, grabados por voluntarios, y textos de Wikisource y Project Gutenberg. Los guardas y los escuchas cuando quieras.')),
-    h('div', null, h('h2', null, 'Si lo tienes en papel'), h('p', null, 'Haz fotos de las páginas. La app reconoce el texto y lo lee con la voz de tu dispositivo. Las fotos no salen de él.'), h('a.btn', { href: '#anadir' }, 'Fotografiar un libro')),
-    h('div', null, h('h2', null, 'Si lo tienes en archivo'), h('p', null, 'Abre un EPUB, PDF o TXT sin protección anticopia y escúchalo igual que los demás.'), h('a.btn', { href: '#anadir' }, 'Abrir un archivo')))];
-  const q = h('input', { id: 'filtro', type: 'search', placeholder: 'Filtrar por título o autor', 'aria-label': 'Filtrar biblioteca', oninput: () => draw() });
-  const grid = h('div.shelf');
-  const draw = () => {
-    const f = q.value.toLowerCase();
-    grid.replaceChildren(...books.filter(b => (b.title + ' ' + b.author).toLowerCase().includes(f)).map(b => {
-      const p = progress(b, st[b.id]);
-      return h('a.book', { href: '#libro-' + b.id }, cover(b), h('b', null, b.title), h('span.sub', null, b.author || 'Autor sin indicar'),
-        h('span.bar', { 'aria-hidden': 'true' }, h('i', { style: `width:${p * 100}%` })),
-        h('span.sub', null, p === 1 ? 'Terminado' : p ? `${Math.max(1, Math.round(p * 100))} % · quedan ${human(length(b) * (1 - p))}` : human(length(b))));
-    }));
-    if (!grid.children.length) grid.append(h('p', null, 'Ningún libro coincide con el filtro.'));
-  };
+  return { st, books: books.sort((a, b) => (st[b.id]?.at || b.added) - (st[a.id]?.at || a.added)) };
+}
+
+async function vHome() {
+  const [{ books, st }, all] = await Promise.all([mine(), src.catalog()]);
+  const audio = all.filter(b => b.kind === 'audio').sort(byPop), text = pickText(all);
+  const now = books.find(b => st[b.id] && progress(b, st[b.id]) < 1);
+  const p = now && progress(now, st[now.id]);
+  return [head('Inicio'),
+    now ? [more('Continuar'), h('a.card.now-card', { href: '#libro-' + now.id }, cover(now), h('span', null, h('b', null, now.title), h('span.sub', null, now.author), h('span.bar', null, h('i', { style: `width:${p * 100}%` })), h('span.sub', null, `Quedan ${human(length(now) * (1 - p))}`)))]
+      : [more('Top selecciones'), h('a.card.top-card', { href: '#lista-grabados' }, h('span.fan', null, spread(audio).slice(0, 5).map(b => cover(b))), h('b', null, 'Los más escuchados'), h('span.sub', null, 'Audiolibros narrados por lectores con acento de España.'))],
+    h('section.fade', null, more('Audiolibros destacados', 'Grabados por personas', '#lista-grabados'), rail(spread(audio).slice(now ? 0 : 5, 24))),
+    h('section.fade', null, more('Novelas y clásicos', 'Completos, con la voz de tu dispositivo', '#lista-leidos'), rail(text)),
+    h('section.fade', null, more('Autores'), h('div.rail.names', { tabIndex: 0, role: 'group', 'aria-label': 'Autores' }, topAuthors(all).slice(0, 14).map(([n, l]) => h('a.name', { href: '#autor-' + slug(n) }, l[0].cover ? cover(l[0]) : h('span.ini', { 'aria-hidden': 'true' }, n.split(' ').filter(w => /^\p{Lu}/u.test(w)).slice(0, 2).map(w => w[0]).join('')), h('b', null, n), h('span.sub', null, `${l.length} libros`))))),
+    h('section.fade', null, more('Tu propio libro', 'En papel, EPUB, PDF o TXT'), h('a.card.own', { href: '#anadir' }, h('b', null, 'Fotografía las páginas o abre tu archivo'), h('span.sub', null, 'La app lo lee en voz alta y no sale de tu dispositivo.')))];
+}
+const slug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
+function topAuthors(all) {
+  const m = new Map();
+  for (const b of all) if (!/^(Anónimo|Varios)/.test(b.author)) m.set(b.author, [...(m.get(b.author) || []), b]);
+  return [...m].map(([n, l]) => [n, l.sort(byPop)]).sort((a, b) => b[1].length - a[1].length);
+}
+
+async function vAudio() {
+  const audio = (await src.catalog()).filter(b => b.kind === 'audio').sort(byPop);
+  const T = Object.entries(TAGS).map(([k, t]) => [k, t, audio.filter(b => b.tags.includes(k))]).filter(x => x[2].length > 5);
+  const hues = [['#4c62c0', '#ffd3b8'], ['#2f7d73', '#f5e9c9'], ['#b3324a', '#ffd9c7'], ['#d98a1f', '#3a1420'], ['#5a3a6e', '#f7c948'], ['#22305e', '#ffb8a3'], ['#3d6b35', '#f1e6b8']];
+  return [head('Audiolibros', h('a.pill', { href: '#secciones' }, 'Secciones')),
+    h('div.rail.feats', { tabIndex: 0, role: 'group', 'aria-label': 'Géneros' }, T.map(([k, t, l], i) => h('a.feat', { href: '#lista-audio-' + k }, h('span.kick', null, 'Género'), h('b', null, t), h('span.block', { style: `--c:${hues[i][0]};--i:${hues[i][1]}` }, h('span', null, `${l.length} audiolibros`))))),
+    h('section.fade', null, more('Más escuchados', null, '#lista-grabados'), rail(audio.slice(0, 30), true)),
+    T.map(([k, t, l]) => h('section.fade', null, more(t, null, '#lista-audio-' + k), rail(l.slice(0, 18))))];
+}
+
+async function vSections() {
+  const all = await src.catalog();
+  const row = (href, t, n) => h('a.line', { href }, h('span', null, t), h('span.sub', null, String(n)), icon('go', 18));
+  return [head('Secciones'), h('div.lines', null, row('#lista-grabados', 'Todos los audiolibros grabados', all.filter(b => b.kind === 'audio').length), row('#lista-leidos', 'Todos los que lee tu dispositivo', all.filter(b => b.kind === 'texto').length)),
+    more('Géneros'), h('div.lines', null, Object.entries(TAGS).map(([k, t]) => row('#lista-' + k, t, all.filter(b => b.tags.includes(k)).length))),
+    more('Autores'), h('div.lines', null, topAuthors(all).sort((a, b) => a[0].localeCompare(b[0], 'es')).map(([n, l]) => row('#autor-' + slug(n), n, l.length)))];
+}
+
+async function vList(name) {
+  let l = (await src.catalog()).slice().sort(byPop), title;
+  if (name.startsWith('autor-')) { l = l.filter(b => slug(b.author) === name.slice(6)); title = l[0]?.author || 'Autor'; }
+  else {
+    let k = name.slice(6);
+    if (k.startsWith('audio-')) { k = k.slice(6); l = l.filter(b => b.kind === 'audio'); }
+    if (k === 'grabados') { l = l.filter(b => b.kind === 'audio'); title = 'Audiolibros grabados'; }
+    else if (k === 'leidos') { l = l.filter(b => b.kind === 'texto').sort((a, b) => a.title.localeCompare(b.title, 'es')); title = 'Con la voz de tu dispositivo'; }
+    else { l = l.filter(b => b.tags.includes(k)); title = TAGS[k] || 'Libros'; }
+  }
+  return [head(title), h('p.sub', null, `${l.length} ${l.length === 1 ? 'libro' : 'libros'}`), pages(l)];
+}
+function pages(l, n = 40) {
+  const box = h('div.results');
+  const draw = () => { box.replaceChildren(...l.slice(0, n).map(result)); if (l.length > n) box.append(h('button.wide', { onclick: () => { n += 60; draw(); } }, 'Ver más')); };
   draw();
-  return [hero, h('section.wrap', null, books.length > 6 && q, grid)];
+  return box;
+}
+
+async function vLibrary() {
+  const { books, st } = await mine();
+  if (!books.length) return [head('Biblioteca'), h('div.empty', null, h('h2', null, 'Aún no tienes libros'), h('p', null, 'Añade uno del catálogo o usa un libro tuyo.'), h('a.btn.main', { href: '#audiolibros' }, 'Ver audiolibros'), h('a.btn', { href: '#anadir' }, 'Usar un libro mío'))];
+  const good = await src.catalog().then(c => new Set(c.map(x => x.ref)), () => null);
+  const latin = good ? books.filter(b => b.type === 'audio' && b.url && !good.has(decodeURIComponent(b.url.split('/').pop()))) : [];
+  const warn = latin.length > 0 && h('div.callout', null, h('p', null, `${latin.length === 1 ? 'Hay 1 audiolibro' : `Hay ${latin.length} audiolibros`} sin acento de España confirmado: ${latin.map(b => b.title).join(', ')}.`), h('button.main', { onclick: async () => { for (const b of latin) await removeBook(b.id); route(); } }, latin.length === 1 ? 'Quitarlo' : 'Quitarlos'));
+  return [head('Biblioteca', h('a.round', { href: '#anadir', 'aria-label': 'Añadir un libro' }, '+')), warn, h('div.shelf', null, books.map(b => {
+    const p = progress(b, st[b.id]);
+    return h('div.book', null, h('a', { href: '#libro-' + b.id, 'aria-label': `${b.title}, ${b.author || 'autor sin indicar'}` }, cover(b)),
+      h('div.under', null, p === 1 ? h('span.sub', null, 'Terminado') : p ? h('span.sub', null, `${Math.max(1, Math.round(p * 100))} %`) : h('span.badge', null, 'Nuevo'),
+        h('button.ic', { 'aria-label': `Quitar ${b.title}`, onclick: async () => { if (await ask(`¿Quitar «${b.title}»?`, 'Se borran también tu avance, los marcadores y las descargas.', 'Quitar')) { await removeBook(b.id); route(); } } }, icon('dots'))));
+  })), h('p.sub.total', null, `${books.length} ${books.length === 1 ? 'libro' : 'libros'}`)];
 }
 
 /* ---------- Buscar ---------- */
-let lastQ = '', lastRes = null;
-function searchForm(v) {
-  const i = h('input', { id: 'q', type: 'search', value: v, placeholder: 'Título o autor', 'aria-label': 'Título o autor', required: true, autocomplete: 'off', enterKeyHint: 'search' });
-  return h('form.search', { onsubmit: e => { e.preventDefault(); lastQ = i.value.trim(); lastRes = null; if (location.hash === '#buscar') route(); else location.hash = 'buscar'; } }, i, h('button.main', null, 'Buscar'));
-}
+let lastQ = '', typeT;
 async function vSearch() {
-  const es = pl.pref('onlyEs') !== false;
-  const chk = h('label.check', null, h('input', { id: 'solo-es', type: 'checkbox', checked: es, onchange: e => { pl.pref('onlyEs', e.target.checked); lastRes = null; route(); } }), 'Solo en español');
-  const out = h('div.wrap');
-  const view = [h('section.hero.slim', null, h('div.wrap', null, h('h1', null, 'Buscar libros libres'), searchForm(lastQ), chk)), out];
-  if (!lastQ) { out.append(h('p', null, 'Escribe un título o un autor. Las obras con derechos vigentes no aparecerán aquí: para esas, usa «Añadir libro» con tu ejemplar.')); return view; }
-  const k = lastQ + es, q = lastQ;
-  if (lastRes?.k !== k) lastRes = { k, parts: [src.searchAudio(q, es), src.searchWiki(q), src.searchGutenberg(q, es)].map(p => p.then(ok => ({ ok }), err => ({ err }))) };
-  const res = lastRes;
-  const secs = [
-    ['Audiolibros grabados', 'Voces humanas, de LibriVox', 'LibriVox', 'https://librivox.org/search?search_form=advanced&q='],
-    ['Textos para leer en voz alta', 'De Wikisource, con la voz de tu dispositivo', 'Wikisource', 'https://es.wikisource.org/w/index.php?search='],
-    ['Para descargar en EPUB', 'De Project Gutenberg. Descarga el archivo y ábrelo en «Añadir libro»', 'Project Gutenberg', 'https://www.gutenberg.org/ebooks/search/?query='],
-  ].map(([t, d, name, site], i) => {
-    const box = h('div.results', null, h('p.wait', null, 'Buscando…'));
-    res.parts[i].then(r => {
-      if (r.err) box.replaceChildren(h('p', null, `${name} no responde ahora mismo. `, h('button', { onclick: () => { lastRes = null; route(); } }, 'Reintentar'), ' ', h('a.btn', { href: site + encodeURIComponent(q), target: '_blank', rel: 'noopener noreferrer' }, 'Buscar en su web')));
-      else if (r.ok.length) box.replaceChildren(...r.ok.map(result));
-      else box.replaceChildren(h('p', null, `Sin resultados en ${name}.`));
-    });
-    return h('section', null, h('h2', null, t), h('p.sub', null, d), box);
-  });
-  const none = h('div');
-  Promise.all(res.parts).then(rs => {
-    if (rs.every(r => r.ok && !r.ok.length)) none.append(h('div.callout', null, h('h2', null, 'No hay versión libre de este libro'),
-      h('p', null, 'Lo más probable es que siga con derechos de autor. Si tienes tu ejemplar, fotografía las páginas o abre tu archivo y te lo leo.'),
+  const all = await src.catalog(), out = h('div');
+  const i = h('input', { id: 'q', type: 'search', value: lastQ, placeholder: 'Títulos y autores', 'aria-label': 'Buscar títulos y autores', autocomplete: 'off', enterKeyHint: 'search', oninput: () => { lastQ = i.value.trim(); draw(); } });
+  const discover = [...pickText(all).slice(0, 6), ...spread(all.filter(b => b.kind === 'audio').sort(byPop)).slice(0, 14)].sort((a, b) => a.title.localeCompare(b.title, 'es'));
+  const mist = all.filter(b => b.kind === 'audio' && b.tags.includes('misterio')).sort(byPop);
+  const draw = () => {
+    clearTimeout(typeT);
+    const q = lastQ;
+    if (!q) {
+      out.replaceChildren(h('div.promo', null, h('a', { href: '#lista-misterio' }, h('h2', null, TAGS.misterio), h('p.sub', null, 'Relatos para escuchar con la luz apagada.')), h('div.trio', null, mist.slice(0, 3).map(tile))),
+        more('Descubrir', null, '#secciones'), pages(discover));
+      return;
+    }
+    const found = src.find(all, q), none = h('div'), box = h('div.results', null, h('p.sub', null, 'Buscando…'));
+    out.replaceChildren(h('p.sub', { role: 'status' }, `${found.length} ${found.length === 1 ? 'resultado' : 'resultados'}`), none, found.length ? pages(found) : '', more('Más textos en Wikisource'), box);
+    const callout = () => none.replaceChildren(h('div.callout', null, h('h2', null, 'No está entre los libros libres'),
+      h('p', null, 'Los libros con derechos vigentes, como casi todas las novelas actuales, no se pueden ofrecer gratis. Si tienes tu ejemplar, abre el archivo o fotografía las páginas y te lo leo.'),
       h('a.btn.main', { href: '#anadir', onclick: () => { draftTitle = q; } }, 'Usar mi ejemplar')));
-  });
-  out.append(none, ...secs);
-  return view;
+    if (!found.length) callout();
+    typeT = setTimeout(() => src.searchWiki(q).then(l => {
+      if (q !== lastQ) return;
+      if (l.length) none.replaceChildren();
+      box.replaceChildren(...(l.length ? l.map(result) : [h('p.sub', null, 'Sin resultados en Wikisource.')]));
+    }, () => { if (q === lastQ) box.replaceChildren(h('p', null, 'Wikisource no responde ahora mismo.'), h('div.row', null, h('button', { onclick: draw }, 'Reintentar'), h('a.btn', { href: 'https://es.wikisource.org/w/index.php?search=' + encodeURIComponent(q), target: '_blank', rel: 'noopener noreferrer' }, 'Buscar en su web'))); }), 700);
+  };
+  draw();
+  return [head('Buscar'), h('form.search', { role: 'search', onsubmit: e => { e.preventDefault(); i.blur(); } }, h('span', { 'aria-hidden': 'true' }, icon('find', 22)), i), out];
 }
-function result(r) {
-  const btn = h('button.main', {
-    onclick: async () => {
-      btn.disabled = true; btn.textContent = 'Añadiendo…';
-      try { await addFree(r, (i, n) => { btn.textContent = `Capítulo ${i} de ${n}`; }); }
-      catch (e) { toast('No se pudo añadir: ' + e.message); btn.disabled = false; btn.textContent = 'Añadir'; }
-    },
-  }, 'Añadir');
-  return h('article.result', null, cover(r, 'small'), h('div', null, h('b', null, r.title), h('span.sub', null, [r.author, r.lang, r.dur && human(r.dur)].filter(Boolean).join(' · ')),
-    h('a.sub', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, 'Ver la fuente')),
-    r.kind === 'gutenberg' ? h('a.btn', { href: r.epub, target: '_blank', rel: 'noopener noreferrer' }, 'Descargar EPUB') : btn);
-}
+const result = r => h('article.result', null, h('button.hit', { onclick: () => sheet(r) }, cover(r, 'small'), h('span', null, h('b', null, r.title), r.author && h('span', null, r.author), h('span.sub', null, [r.kind === 'audio' ? 'Audiolibro' : 'Lo lee tu dispositivo', r.dur && human(r.dur)].filter(Boolean).join(' · ')))), h('button.pill', { 'aria-label': 'Añadir ' + r.title, onclick: () => sheet(r) }, 'Añadir'));
 async function addFree(r, step) {
-  const id = r.kind + '_' + btoa(String.fromCharCode(...new TextEncoder().encode(r.ref))).replace(/\W/g, '').slice(0, 60);
+  const id = bookId(r);
   if (!await db.get('books', id)) {
-    const base = { id, title: r.title, author: r.author, cover: r.cover, url: r.url, added: Date.now(), marks: [], lang: { español: 'es', inglés: 'en', francés: 'fr', alemán: 'de', italiano: 'it', portugués: 'pt' }[r.lang] || 'es' };
+    const base = { id, title: r.title, author: r.author, cover: r.cover, url: r.url, added: Date.now(), marks: [], lang: 'es' };
     if (r.kind === 'audio') Object.assign(base, { type: 'audio', source: 'LibriVox', chapters: await src.loadAudio(r) });
+    else if (r.kind === 'texto') Object.assign(base, { type: 'text', source: 'Project Gutenberg', chapters: await src.loadText(r) });
     else {
       const w = await src.loadWiki(r, step);
       Object.assign(base, { type: 'text', source: 'Wikisource', chapters: w.chapters });
@@ -194,7 +257,7 @@ async function vAdd() {
       const say = p => { status.textContent = `Leyendo foto ${i + 1} de ${files.length}${p ? ` · ${Math.round(p * 100)} %` : ''}`; };
       say(0);
       try {
-        const r = await ocr(await photo(files[i]), draft.lang, say);
+        const r = await ocr(await photo(files[i]), 'spa', say);
         if (r.text) draft.pages.push({ text: r.text, conf: r.confidence }); else bad++;
       } catch (e) { bad++; toast(e.message || 'No se pudo leer una foto'); }
       await saveDraft(); draw();
@@ -207,7 +270,7 @@ async function vAdd() {
     const pages = draft.pages.map(p => p.text);
     let b = target;
     if (b) { b.pages = [...(b.pages || []), ...pages]; b.chapters = toChapters(joinPages(b.pages)); }
-    else b = own({ title: draft.title.trim() || 'Libro sin título', author: draft.author.trim(), pages, chapters: toChapters(text), source: 'Tu ejemplar en papel', lang: draft.lang === 'eng' ? 'en' : 'es' });
+    else b = own({ title: draft.title.trim() || 'Libro sin título', author: draft.author.trim(), pages, chapters: toChapters(text), source: 'Tu ejemplar en papel', lang: 'es' });
     if (P.book?.id === b.id) pl.unload();
     try { await db.put('books', b.id, b); } catch { return toast('No se pudo guardar: falta espacio en el dispositivo.'); }
     draft = null; await db.del('state', 'draft');
@@ -218,9 +281,9 @@ async function vAdd() {
     reading = true; draw(); status.textContent = 'Abriendo ' + f.name;
     try {
       const { readFile } = await import('./importers.js');
-      const r = await readFile(f, draft.lang, (i, n) => { status.textContent = `Leyendo página ${i} de ${n}`; });
+      const r = await readFile(f, 'spa', (i, n) => { status.textContent = `Leyendo página ${i} de ${n}`; });
       if (!r.chapters.length) throw new Error('El archivo no contiene texto.');
-      const b = own({ ...r, source: 'Tu archivo', lang: draft.lang === 'eng' ? 'en' : 'es' });
+      const b = own({ ...r, source: 'Tu archivo', lang: 'es' });
       await db.put('books', b.id, b);
       location.hash = 'libro-' + b.id;
     } catch (e) { status.textContent = e.message; }
@@ -230,13 +293,12 @@ async function vAdd() {
   const actions = h('div.row', null, saveBtn, h('button', { onclick: async () => { if (await ask('¿Descartar las páginas?', 'Se borrará el texto leído de estas fotos.', 'Descartar')) { draft = null; await db.del('state', 'draft'); route(); } } }, 'Descartar'));
   const paste = h('textarea', { id: 'pegar', rows: 5, placeholder: 'Pega aquí el texto' });
   draw();
-  return [h('section.hero.slim', null, h('div.wrap', null, h('h1', null, target ? `Más páginas de «${target.title}»` : 'Añade tu propio libro'),
-    h('p', null, 'Tus fotos y archivos se procesan en este dispositivo y no se suben a ninguna parte. Úsalo con libros que tengas, para escucharlos tú.'))),
+  return [h('section', null, h('div', null, head(target ? `Más páginas de «${target.title}»` : 'Añadir'),
+    h('p.sub', null, 'Tus fotos y archivos se procesan en este dispositivo y no se suben a ninguna parte. Úsalo con libros que tengas, para escucharlos tú.'))),
   h('section.wrap.add', null,
     h('div', null,
       h('h2', null, 'Fotografiar páginas'),
       !target && h('div.fields', null, field('titulo', 'Título', 'title'), field('autor', 'Autor', 'author')),
-      h('label.field', null, 'Idioma del texto', h('select', { id: 'idioma', onchange: e => { draft.lang = e.target.value; saveDraft(); } }, [['spa', 'Español'], ['eng', 'Inglés']].map(([v, t]) => h('option', { value: v, selected: draft.lang === v }, t)))),
       h('div.row', null, pick('camara', 'Abrir la cámara', '.main', { accept: 'image/*', capture: 'environment' }, shots), pick('fotos', 'Elegir fotos', '', { accept: 'image/*', multiple: true }, shots)),
       h('p.sub', null, 'Una página por foto, plana, recta y con buena luz. Puedes hacer un capítulo hoy y seguir otro día.'),
       status, count, list, actions),
@@ -248,7 +310,7 @@ async function vAdd() {
         onclick: async () => {
           const chapters = toChapters(paste.value);
           if (!chapters.length) return toast('Pega primero algún texto.');
-          const b = own({ title: draft.title.trim() || paste.value.trim().slice(0, 40), author: draft.author.trim(), chapters, source: 'Texto pegado', lang: draft.lang === 'eng' ? 'en' : 'es' });
+          const b = own({ title: draft.title.trim() || paste.value.trim().slice(0, 40), author: draft.author.trim(), chapters, source: 'Texto pegado', lang: 'es' });
           await db.put('books', b.id, b); location.hash = 'libro-' + b.id;
         },
       }, 'Guardar texto'))))];
@@ -257,6 +319,11 @@ const own = o => ({ id: 'mio_' + Date.now().toString(36), type: 'text', added: D
 
 /* ---------- Libro y reproductor ---------- */
 let offView, downloading = new Set();
+async function removeBook(id) {
+  downloading.delete(id); if (P.book?.id === id) pl.unload();
+  if ((localStorage.getItem('last') || '').includes(`"${id}"`)) localStorage.removeItem('last');
+  await Promise.all([db.del('books', id), db.del('state', id), db.delPrefix('blobs', id + '/')]);
+}
 async function vBook(id) {
   const b = await db.get('books', id);
   if (!b) return [h('section.wrap', null, h('h1', null, 'Este libro ya no está en tu biblioteca'), h('a.btn', { href: '#biblioteca' }, 'Volver'))];
@@ -270,10 +337,12 @@ async function vBook(id) {
   const rate = h('select', { id: 'velocidad', onchange: e => pl.setRate(+e.target.value) }, [.5, .75, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3].map(r => h('option', { value: r }, `${String(r).replace('.', ',')}×`)));
   const sleep = h('select', { id: 'apagado', onchange: e => pl.setSleep(e.target.value === 'chapter' ? 'chapter' : +e.target.value) }, [['0', 'No'], ['5', '5 min'], ['15', '15 min'], ['30', '30 min'], ['45', '45 min'], ['60', '1 hora'], ['chapter', 'Fin del capítulo']].map(([v, t]) => h('option', { value: v }, t)));
   const voiceSel = txt && h('select', { id: 'voz', onchange: e => pl.setVoice(e.target.value) });
+  const noVoice = h('p.sub.warn', { hidden: true }, 'Tu dispositivo no tiene ninguna voz en español de España. Instálala y vuelve a abrir la app. iPhone: Ajustes → Accesibilidad → Leer y decir (o Contenido leído) → Voces → Español (España). Android: ajustes de Síntesis de voz → Instalar datos de voz → Español (España).');
   const fillVoices = () => {
     if (!txt) return;
-    const vs = pl.voices().filter(v => v.lang.slice(0, 2) === (b.lang || 'es'));
-    voiceSel.replaceChildren(...(vs.length ? vs.map(v => h('option', { value: v.voiceURI, selected: v.voiceURI === pl.pref('voice') }, `${v.name} (${v.lang})`)) : [h('option', null, 'Voz del sistema')]));
+    const vs = pl.voices();
+    voiceSel.replaceChildren(...(vs.length ? vs.map(v => h('option', { value: v.voiceURI, selected: v.voiceURI === pl.pref('voice') }, `${v.name} (${v.lang})`)) : [h('option', null, 'Sin voz de España')]));
+    noVoice.hidden = !!vs.length;
   };
   const chList = h('ol.chapters'), marks = h('ul.marks'), reader = txt && h('div.reader', { lang: b.lang || 'es' });
   let spans = [], lit;
@@ -358,12 +427,12 @@ async function vBook(id) {
   offView = pl.on(t => ({ time: onTime, state: onState, chapter: onChapter, voices: fillVoices })[t]?.());
   onChapter();
   const opt = (label, el) => h('label.opt', null, label, el);
-  return [h('section.player', null, h('div.wrap', null, cover(b, 'big'), h('div.deck', null,
+  return [h('section.player', null, h('div.wrap', null, b.cover ? h('img.glow', { src: b.cover, alt: '' }) : h('span.glow'), cover(b, 'big'), h('div.deck', null,
     h('h1', null, b.title), b.author && h('p', null, b.author), ch, range, h('div.times', null, t1, t2),
     h('div.ctl', null, ic('prev', 'Capítulo anterior', pl.prev), ic('back', txt ? 'Frase anterior' : 'Retroceder 15 segundos', pl.back, 30), playB, ic('fwd', txt ? 'Frase siguiente' : 'Avanzar 30 segundos', pl.fwd, 30), ic('next', 'Capítulo siguiente', pl.next), ic('mark', 'Guardar marcador', addMark)),
     err, h('div.opts', null, opt('Velocidad', rate), opt('Apagado', sleep), txt && opt('Voz', voiceSel))))),
   h('section.wrap.cols' + (txt ? '' : '.audio'), null,
-    txt && h('div', null, h('h2', null, 'Sigue la lectura'), reader, h('p.sub', null, 'Toca una frase para leer desde ahí. En el móvil, deja la pantalla encendida: la voz se detiene al bloquearla.')),
+    txt && h('div', null, h('h2', null, 'Sigue la lectura'), noVoice, reader, h('p.sub', null, 'Toca una frase para leer desde ahí. En el móvil, deja la pantalla encendida: la voz se detiene al bloquearla.')),
     h('div', null, h('h2', null, 'Capítulos'), chList),
     h('div', null, h('h2', null, 'Marcadores'), marks, h('h2', null, 'Este libro'),
       h('p.sub', null, 'Fuente: ', b.url ? h('a', { href: b.url, target: '_blank', rel: 'noopener noreferrer' }, b.source) : b.source),
@@ -372,15 +441,14 @@ async function vBook(id) {
           onclick: async () => {
             draft ||= await db.get('state', 'draft') || null;
             if (draft?.pages.length && draft.bookId !== b.id && !await ask('Tienes otras páginas a medias', 'Si sigues, se descartan las fotos leídas que aún no has guardado.', 'Descartarlas')) return;
-            if (draft?.bookId !== b.id) draft = { title: b.title, author: b.author, lang: b.lang === 'en' ? 'eng' : 'spa', pages: [], bookId: b.id };
+            if (draft?.bookId !== b.id) draft = { title: b.title, author: b.author, lang: 'spa', pages: [], bookId: b.id };
             saveDraft(); location.hash = 'anadir';
           },
         }, 'Añadir más páginas'),
         h('button', {
           onclick: async () => {
             if (!await ask('¿Quitar este libro?', 'Se borran también tu avance, los marcadores y las descargas.', 'Quitar')) return;
-            downloading.delete(b.id); if (isMine()) pl.unload();
-            await Promise.all([db.del('books', b.id), db.del('state', b.id), db.delPrefix('blobs', b.id + '/')]);
+            await removeBook(b.id);
             location.hash = 'biblioteca';
           },
         }, 'Quitar de la biblioteca'))))];
@@ -399,14 +467,15 @@ pl.on(t => (t === 'state' || t === 'chapter') && drawMini());
 
 let nav = 0;
 async function route() {
-  const my = ++nav, name = location.hash.slice(1) || 'biblioteca';
+  const my = ++nav, name = location.hash.slice(1) || 'inicio';
   offView?.(); offView = null;
   let view;
-  try { view = await (name.startsWith('libro-') ? vBook(name.slice(6)) : ({ buscar: vSearch, anadir: vAdd }[name] || vLibrary)()); }
-  catch (e) { console.error(e); view = [h('section.wrap', null, h('h1', null, 'Algo ha fallado'), h('p', null, 'Si usas una ventana privada, ábrela en una normal: la app necesita guardar tus libros.'))]; }
+  try { view = await (name.startsWith('libro-') ? vBook(name.slice(6)) : /^(lista|autor)-/.test(name) ? vList(name) : ({ buscar: vSearch, anadir: vAdd, biblioteca: vLibrary, audiolibros: vAudio, secciones: vSections }[name] || vHome)()); }
+  catch (e) { console.error(e); view = [h('section.wrap', null, h('h1', null, 'Algo ha fallado'), h('p', null, 'Comprueba la conexión y vuelve a intentarlo. Si usas una ventana privada, ábrela en una normal: la app necesita guardar tus libros.'), h('button.main', { onclick: route }, 'Reintentar'))]; }
   if (my !== nav) return;
-  main.replaceChildren(...view);
-  document.querySelectorAll('nav a').forEach(a => { if (a.hash === '#' + name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  main.replaceChildren(...view.flat(3).filter(Boolean));
+  document.querySelectorAll('dialog').forEach(d => d.close());
+  document.querySelectorAll('nav a').forEach(a => { if (a.hash === '#' + (name.startsWith('libro-') ? 'biblioteca' : /^(lista|autor|secciones)/.test(name) ? 'audiolibros' : name)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   scrollTo(0, 0); drawMini();
 }
 addEventListener('hashchange', route);

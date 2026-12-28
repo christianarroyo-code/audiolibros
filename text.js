@@ -22,27 +22,37 @@ export function joinPages(pages) {
   for (const p of pages.map(s => s.trim()).filter(Boolean)) {
     if (!out) out = p;
     else if (/\p{L}-$/u.test(out) && /^\p{Ll}/u.test(p)) out = out.slice(0, -1) + p;
-    else if (/[.!?…:»”")\]]$/.test(out) || HEAD.test(p.split('\n')[0])) out += '\n\n' + p;
+    else if (/[.!?…:»”")\]]$/.test(out) || isHead(p.split('\n')[0])) out += '\n\n' + p;
     else out += ' ' + p;
   }
   return out;
 }
 
-const HEAD = /^(cap[ií]tulo|chapter|parte|libro|acto|pr[oó]logo|ep[ií]logo|introducci[oó]n)(\s+[\p{L}\d]+)?([.:\s—-].{0,80})?$|^[IVXLC]{1,7}\.?$/iu;
-const isHead = l => l.length < 100 && HEAD.test(l) && !/[,;]$/.test(l);
+const ORD = 'primer[ao]?|segund[ao]|tercer[ao]?|cuart[ao]|quint[ao]|sext[ao]|s[eé]ptim[ao]|octav[ao]|noven[ao]|d[eé]cim[ao]|[uú]ltim[ao]';
+// Título de capítulo: "Capítulo IV", "PRIMERA PARTE", "XII", "-V-", "XII. El baile", "Prólogo"...
+const HEAD = new RegExp(`^(cap[ií]tulo|cap\\.|chapter|parte|libro|tomo|acto|jornada|escena|canto|cuadro|carta|tratado|discurso|episodio)\\s+([IVXLC\\d]+|${ORD}|[uú]nico|\\p{L}+(\\s+y\\s+\\p{L}+)?)\\b.{0,90}$|^(${ORD})\\s+(parte|jornada)\\b.{0,60}$|^(pr[oó]logo|ep[ií]logo|introducci[oó]n|conclusi[oó]n|pre[aá]mbulo|dedicatoria|prefacio)\\b.{0,40}$`, 'iu');
+const ROMAN = /^[-—–\s§]*(?=[IVXLC])(XC|XL|L?X{0,3}|C{1,3}(XC|XL|L?X{0,3}))(IX|IV|V?I{0,3})[-—–\s]*([.:)ºª]+[-—–\s]*.{0,80})?$/;
+const BIG = /^(parte|libro|tomo|acto|jornada|tratado)\b|\b(parte|jornada)\b/i;
+const isHead = l => l.length < 110 && (HEAD.test(l) || ROMAN.test(l)) && !/[,;]$/.test(l);
 
 // Texto completo -> capítulos. Sin títulos reconocibles, partes de tamaño cómodo.
 export function toChapters(text, max = 24000) {
-  const paras = text.replace(/\r/g, '').split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  const paras = text.replace(/\r/g, '').split(/\n\s*\n/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(p => /[\p{L}\d]/u.test(p));
   const chs = [];
-  let cur = { title: '', paras: [] };
+  let cur = { title: '', paras: [], size: 0 };
+  const tidy = s => s.replace(/^[-—–\s]+|[-—–\s]+$/g, '').slice(0, 90);
   for (const p of paras) {
     if (isHead(p)) {
-      if (cur.paras.length) chs.push(cur);
-      cur = { title: cur.paras.length || !cur.title ? p : cur.title + '. ' + p, paras: [] };
-    } else cur.paras.push(p);
+      if (cur.paras.length) { chs.push(cur); cur = { title: '', paras: [], size: 0 }; }
+      // "Primera parte" + "I" se combinan; dos capítulos seguidos sin texto son un índice.
+      cur.title = cur.title && BIG.test(cur.title) && !BIG.test(p) && cur.title.length < 60 ? `${cur.title}. ${tidy(p)}` : tidy(p);
+    } else { cur.paras.push(p); cur.size += p.length; }
   }
-  if (cur.paras.length || cur.title) chs.push(cur);
+  if (cur.paras.length || (!chs.length && cur.title)) chs.push(cur);
+  // Restos mínimos (portadas, índices): se unen a lo siguiente para no crear capítulos vacíos.
+  for (let i = 0; i < chs.length - 1; i++) {
+    if (chs[i].size < 250 && chs[i + 1].size >= 250 && !chs[i].title) { chs[i + 1].paras.unshift(...chs[i].paras); chs.splice(i--, 1); }
+  }
   const out = [];
   for (const c of chs) {
     let part = [], size = 0, n = 1;

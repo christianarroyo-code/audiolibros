@@ -16,19 +16,18 @@ export const duration = () => isText() ? P.chunks.length : (isFinite(audio.durat
 
 const prefs = JSON.parse(localStorage.getItem('prefs') || '{}');
 export const pref = (k, v) => v === undefined ? prefs[k] : (prefs[k] = v, localStorage.setItem('prefs', JSON.stringify(prefs)), v);
-export const voices = () => synth ? synth.getVoices().slice().sort((a, b) => score(b) - score(a)) : [];
-const score = v => (/^es/i.test(v.lang) ? 4 : 0) + (/^es[-_]ES/i.test(v.lang) ? 1 : 0) + (/natural|premium|enhanced|mejorada|neural|google/i.test(v.name) ? 2 : 0);
-const voice = () => {
-  const lang = (P.book.lang || 'es').slice(0, 2), vs = voices();
-  const mine = vs.find(v => v.voiceURI === pref('voice'));
-  return mine && mine.lang.slice(0, 2) === lang ? mine : vs.find(v => v.lang.slice(0, 2) === lang);
-};
+// Solo voces en español de España (algunos sistemas escriben es_ES).
+export const voices = () => synth ? synth.getVoices().filter(v => /^es[-_]ES/i.test(v.lang)).sort((a, b) => score(b) - score(a)) : [];
+const score = v => /natural|premium|enhanced|mejorada|neural/i.test(v.name) ? 2 : /google|online/i.test(v.name) ? 1 : 0;
+const voice = () => { const vs = voices(); return vs.find(v => v.voiceURI === pref('voice')) || vs[0]; };
 synth?.addEventListener?.('voiceschanged', () => emit('voices'));
 
 export function save() {
   if (!P.book) return;
   lastSave = Date.now();
   const st = { id: P.book.id, ch: P.ch, pos: P.pos, of: duration(), rate: P.rate, at: Date.now() };
+  // localStorage es inmediato: sobrevive aunque la app se cierre antes de que termine IndexedDB.
+  try { localStorage.setItem('last', JSON.stringify(st)); } catch {}
   return db.put('state', P.book.id, st).catch(() => {});
 }
 
@@ -36,7 +35,8 @@ export async function load(book, ch, pos) {
   if (P.book?.id === book.id && ch === undefined) { P.book = book; return; }
   if (P.book) { await save(); }
   halt();
-  const st = await db.get('state', book.id) || {};
+  let st = await db.get('state', book.id) || {};
+  try { const l = JSON.parse(localStorage.getItem('last')); if (l?.id === book.id && l.at > (st.at || 0)) st = l; } catch {}
   P.book = book; P.rate = st.rate || 1; P.error = '';
   await goto(ch ?? st.ch ?? 0, pos ?? (ch === undefined ? st.pos : 0) ?? 0);
   session();
@@ -100,7 +100,7 @@ function speak(my) {
   utter = new SpeechSynthesisUtterance(c.t.trim());
   const v = voice();
   if (v) utter.voice = v;
-  utter.lang = v?.lang || P.book.lang || 'es-ES';
+  utter.lang = 'es-ES';
   utter.rate = P.rate;
   utter.onend = () => {
     if (my !== token) return;

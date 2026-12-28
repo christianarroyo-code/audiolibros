@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Mis audiolibros</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Busca audiolibros gratuitos y legales, guárdalos y escucha en voz alta tus propios libros.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://archive.org https://*.archive.org; media-src 'self' blob: https://archive.org https://*.archive.org; connect-src 'self' data: blob: https://archive.org https://*.archive.org https://gutendex.com https://es.wikisource.org; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
+<meta name="theme-color" content="#8f1d2c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Audiolibros">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#biblioteca"><img src="icon.svg" alt="" width="32" height="32">Mis audiolibros</a>
+  <nav aria-label="Secciones">
+    <a href="#biblioteca">Biblioteca</a>
+    <a href="#buscar">Buscar</a>
+    <a href="#anadir">Añadir libro</a>
+  </nav>
+</header>
+<main id="main" tabindex="-1"></main>
+<section id="mini" aria-label="Reproductor" hidden></section>
+<div id="toast" role="status" aria-live="polite"></div>
+<audio id="audio" preload="metadata"></audio>
+<noscript>Esta aplicación necesita JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
